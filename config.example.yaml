@@ -1,0 +1,25 @@
+# Copy this file to config.yaml, which git ignores, and edit the copy.
+# Never commit a real token.
+#
+# Each setting can also come from an environment variable, which overrides
+# this file: DISCORD_COUNTER_ followed by the key in capitals, for example
+# DISCORD_COUNTER_LOG_LEVEL.
+
+# Discord bot token. Required.
+# Prefer the DISCORD_COUNTER_TOKEN environment variable; if you use it, delete
+# this line.
+token: "YOUR_BOT_TOKEN_HERE"
+
+# The single word to count, ignoring case. Required.
+# Keep the quotes: YAML would read a word such as 007 as a number.
+word: "hello"
+
+# Database file that stores the counts. A relative path starts from the
+# directory the bot is run in.
+data_file: "data/counts.db"
+
+# Log level: trace, debug, info, warn, error or off.
+log_level: "info"
+
+# Maximum number of users shown by /leaderboard, from 1 to 25.
+leaderboard_size: 10
