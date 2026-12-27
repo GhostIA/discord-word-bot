@@ -1,0 +1,30 @@
+# syntax=docker/dockerfile:1
+
+# Build on the host's platform and cross-compile, which is much faster than
+# emulating the target.
+FROM --platform=$BUILDPLATFORM golang:1.27.5 AS build
+WORKDIR /src
+
+COPY go.mod go.sum ./
+RUN --mount=type=cache,target=/go/pkg/mod go mod download
+
+COPY cmd ./cmd
+COPY internal ./internal
+ARG TARGETOS TARGETARCH
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
+    go build -trimpath -ldflags="-s -w" -o /out/discord-counter ./cmd/discord-counter \
+    && mkdir /out/data
+
+# The bot is a static binary, so it needs no base image. This also allows
+# platforms that common minimal images lack, such as loong64.
+FROM scratch
+COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
+COPY --from=build /out/discord-counter /usr/local/bin/discord-counter
+# A new volume copies this directory's owner, so the bot can write to it.
+COPY --from=build --chown=65532:65532 /out/data /data
+
+USER 65532:65532
+ENV DISCORD_COUNTER_DATA_FILE=/data/counts.db
+VOLUME /data
+ENTRYPOINT ["/usr/local/bin/discord-counter"]

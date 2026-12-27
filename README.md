@@ -31,7 +31,7 @@ You need Go 1.27 or later. Go 1.21 and later can download it automatically when 
 ```sh
 git clone https://github.com/GhostIA/discord-word-bot.git
 cd discord-word-bot
-go build -o bin/discord-counter ./cmd/discord-counter
+make build
 ```
 
 Copy the example configuration, then edit `config.yaml` to set your word and
@@ -47,10 +47,41 @@ the token out of your shell history:
 ```sh
 printf 'Bot token: '; read -rs DISCORD_COUNTER_TOKEN; echo
 export DISCORD_COUNTER_TOKEN
-./bin/discord-counter
+make run
 ```
 
+To pass flags, use `make run ARGS="--word hello"`. Run `make` on its own to list
+every command.
+
 Press Ctrl+C to stop it.
+
+## Run with Docker
+
+Set the token and word, then start the bot in the background with Docker
+Compose:
+
+```sh
+printf 'Bot token: '; read -rs DISCORD_COUNTER_TOKEN; echo
+export DISCORD_COUNTER_TOKEN
+export DISCORD_COUNTER_WORD=hello
+make docker-up
+```
+
+You can put both variables in a `.env` file instead, which Git and the image
+build ignore. The other settings under [Configuration](#configuration) work the
+same way, except that the database is always `/data/counts.db`.
+
+- `make docker-logs` shows the logs.
+- `make docker-down` stops the bot and keeps the counts, which are in the
+  `counts` volume. `docker compose down --volumes` deletes them too.
+
+The image supports amd64, arm64, ppc64le, riscv64 and loong64.
+`make docker-build` builds it for your machine and `make docker-build-all` for
+all of them, which needs Docker's containerd image store. To publish it, run
+`make docker-push IMAGE=ghcr.io/you/discord-counter`.
+
+Anyone who can use Docker on the machine can read the token with
+`docker inspect`.
 
 ## Configuration
 
@@ -100,7 +131,8 @@ file, at `data_file`. Back up that file to keep them.
 ## Development
 
 ```sh
-go test -race ./...
-go vet ./...
-gofmt -l .
+make check  # formatting, go vet and go.mod
+make test
+make cover
+make fmt
 ```
