@@ -60,10 +60,15 @@ if [ -e "$config" ]; then
 	exists=1
 else
 	exists=
+	# Proxmox uses Debian's architecture names, except for this one.
+	case $arch in
+	loong64) pve_arch=loongarch64 ;;
+	*) pve_arch=$arch ;;
+	esac
 	# The image sets up its own network and has no logins. "unmanaged" stops
 	# Proxmox from changing its files.
 	pct create "$id" "$image" \
-		--arch "$arch" \
+		--arch "$pve_arch" \
 		--ostype unmanaged \
 		--unprivileged 1 \
 		--hostname discord-counter \
