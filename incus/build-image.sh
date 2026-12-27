@@ -1,6 +1,6 @@
 #!/bin/sh
-# Builds an Incus image tarball. Runs in the incus-build stage of the
-# Dockerfile.
+# Builds an Incus image and a Proxmox VE container template with the same files.
+# Runs in the lxc-build stage of the Dockerfile.
 #
 # Usage: build-image.sh GOARCH BINARY OUTPUT_DIR
 set -eu
@@ -47,5 +47,8 @@ properties:
   release: "$version"
 EOF
 
-mkdir -p "$out"
-tar -czf "$out/discord-counter-incus-$arch.tar.gz" metadata.yaml rootfs
+mkdir -p "$out/incus" "$out/proxmox"
+tar -czf "$out/incus/discord-counter-incus-$arch.tar.gz" metadata.yaml rootfs
+# Proxmox expects the root file system at the top level. GOARCH matches Debian's
+# architecture names, except for ppc64le, which Proxmox does not support.
+tar -czf "$out/proxmox/discord-counter-proxmox-$goarch.tar.gz" -C rootfs .
