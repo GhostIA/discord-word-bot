@@ -1,0 +1,21 @@
+# Binaries
+/discord-counter
+/bin/
+*.test
+*.out
+
+# Local configuration and secrets
+config.yaml
+config.yml
+.env
+.env.*
+*.pem
+*.key
+
+# Runtime data
+/data/
+*.db
+
+# Local tooling
+.claude/
+.DS_Store
