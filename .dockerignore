@@ -1,0 +1,8 @@
+# Allow only what the build needs, so that secrets such as config.yaml and .env
+# can never end up in an image.
+*
+!go.mod
+!go.sum
+!cmd
+!internal
+**/*_test.go

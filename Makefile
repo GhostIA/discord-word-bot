@@ -1,0 +1,71 @@
+BINARY  := bin/discord-counter
+PACKAGE := ./cmd/discord-counter
+IMAGE   ?= discord-counter
+# Platforms of the multi-platform image.
+PLATFORMS ?= linux/amd64,linux/arm64,linux/ppc64le,linux/riscv64,linux/loong64
+# Extra arguments for the bot, for example: make run ARGS="--word hello"
+ARGS    ?=
+
+.DEFAULT_GOAL := help
+
+.PHONY: help
+help: ## Show this help
+	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "%-17s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+
+.PHONY: build
+build: ## Build the bot into bin/
+	go build -o $(BINARY) $(PACKAGE)
+
+.PHONY: run
+run: build ## Build and run the bot; pass flags with ARGS="..."
+	@$(BINARY) $(ARGS)
+
+.PHONY: test
+test: ## Run the tests with the race detector
+	go test -race ./...
+
+.PHONY: cover
+cover: ## Run the tests and show the coverage of each function
+	@mkdir -p bin
+	go test -coverprofile=bin/cover.out ./...
+	go tool cover -func=bin/cover.out
+
+.PHONY: fmt
+fmt: ## Format the code
+	gofmt -w cmd internal
+
+.PHONY: check
+check: ## Check formatting, go vet and go.mod without changing anything
+	@files="$$(gofmt -l cmd internal)"; \
+	if [ -n "$$files" ]; then echo "Not formatted, run make fmt:"; echo "$$files"; exit 1; fi
+	go vet ./...
+	go mod tidy -diff
+
+.PHONY: clean
+clean: ## Delete build output; keeps your config and counts
+	rm -rf bin
+
+.PHONY: docker-build
+docker-build: ## Build the Docker image for this machine
+	docker build -t $(IMAGE) .
+
+.PHONY: docker-build-all
+docker-build-all: ## Build the Docker image for every platform
+	docker build --platform $(PLATFORMS) -t $(IMAGE) .
+
+.PHONY: docker-push
+docker-push: ## Build for every platform and push to IMAGE=registry/name
+	@case "$(IMAGE)" in */*) ;; *) echo "Set IMAGE, for example IMAGE=ghcr.io/you/discord-counter"; exit 1;; esac
+	docker build --platform $(PLATFORMS) -t $(IMAGE) --push .
+
+.PHONY: docker-up
+docker-up: ## Build the image and start the bot in the background
+	docker compose up -d --build
+
+.PHONY: docker-logs
+docker-logs: ## Follow the container's logs
+	docker compose logs -f
+
+.PHONY: docker-down
+docker-down: ## Stop the container; keeps the counts
+	docker compose down

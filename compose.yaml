@@ -1,0 +1,19 @@
+services:
+  bot:
+    build: .
+    image: discord-counter
+    restart: unless-stopped
+    environment:
+      DISCORD_COUNTER_TOKEN: ${DISCORD_COUNTER_TOKEN:?set it to your bot token}
+      DISCORD_COUNTER_WORD: ${DISCORD_COUNTER_WORD:?set it to the word to count}
+      # Empty means the default.
+      DISCORD_COUNTER_LOG_LEVEL: ${DISCORD_COUNTER_LOG_LEVEL:-}
+      DISCORD_COUNTER_LEADERBOARD_SIZE: ${DISCORD_COUNTER_LEADERBOARD_SIZE:-}
+    volumes:
+      - counts:/data
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+volumes:
+  counts:
