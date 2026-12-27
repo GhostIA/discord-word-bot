@@ -5,8 +5,9 @@ choose, and ranks them with the `/leaderboard` slash command. The leaderboard
 has a **Refresh** button that updates it with the latest counts.
 
 **Contents:** [Set up the bot in Discord](#set-up-the-bot-in-discord) ·
-Run it [with Go](#run-with-go), [with Docker](#run-with-docker) or
-[with Incus](#run-with-incus) · [Configuration](#configuration) ·
+Run it [with Go](#run-with-go), [with Docker](#run-with-docker),
+[with Incus](#run-with-incus) or [on Proxmox VE](#run-on-proxmox-ve) ·
+[Configuration](#configuration) ·
 [What is counted](#what-is-counted) · [Development](#development)
 
 ## Set up the bot in Discord
@@ -125,6 +126,46 @@ same platforms as Docker. `make incus-up` picks the right one for the server.
 Anyone who can manage the container can read the token with
 `incus config show`.
 
+## Run on Proxmox VE
+
+This runs the bot in the same small Alpine Linux system, as an unprivileged LXC
+container. On a computer with Docker, build the templates and copy them to the
+Proxmox host:
+
+```sh
+make proxmox-build
+scp -r bin/proxmox/. root@your-proxmox-host:discord-counter
+```
+
+Then, in a root shell on the Proxmox host, choose a free container ID, here 120,
+and create the container:
+
+```sh
+printf 'Bot token: '; read -rs DISCORD_COUNTER_TOKEN; echo
+export DISCORD_COUNTER_TOKEN
+export DISCORD_COUNTER_WORD=hello
+./discord-counter/up.sh 120
+```
+
+The container starts with the host. It gets its address by DHCP, so the network
+needs a DHCP server; addresses set in Proxmox have no effect. If the Proxmox host
+has a static address, exclude it from the DHCP server's range. The container
+declines an address that is in use, but some servers keep offering the same one.
+
+- `pct exec 120 -- tail -n 50 -F /var/log/discord-counter.log` shows the logs.
+- To change the settings, run `up.sh` again with the same ID and all the
+  settings. It restarts the container and keeps the counts. To update the bot,
+  pull the new code, then build and copy the templates again first.
+- The container's disk goes on the `local-lvm` storage and its network on the
+  `vmbr0` bridge. To use others, set `PROXMOX_STORAGE` and `PROXMOX_BRIDGE`
+  before you create the container.
+- The counts are inside the container, in `/data`. Proxmox backups include them,
+  and `pct destroy` deletes them.
+- Log level and leaderboard size work the same way as in Docker.
+
+Anyone who can view the container's configuration or read its backups can get
+the token.
+
 ## Configuration
 
 | Key in file        | Environment variable               | Flag                 | Default          |
@@ -211,4 +252,5 @@ its command and shut down. It sends no messages. Put the token of a separate tes
 | `internal/counter`      | Finds the word in a message                      |
 | `internal/store`        | Saves the counts                                 |
 | `internal/leaderboard`  | Ranks users and formats the leaderboard          |
-| `Dockerfile`, `incus`   | The Docker and Incus images                      |
+| `Dockerfile`            | Builds the images for Docker, Incus and Proxmox  |
+| `incus`, `proxmox`      | Image files and set-up scripts                   |

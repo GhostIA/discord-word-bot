@@ -16,16 +16,20 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
     go build -trimpath -ldflags="-s -w" -o /out/discord-counter ./cmd/discord-counter \
     && mkdir /out/data
 
-# Build this target to get an image file for Incus. It assembles the files
-# without running any of the target's programs, so it needs no emulation.
-FROM --platform=$BUILDPLATFORM alpine:3.23 AS incus-build
+# Assemble the image files for Incus and Proxmox without running any of the
+# target's programs, so that it needs no emulation.
+FROM --platform=$BUILDPLATFORM alpine:3.23 AS lxc-build
 COPY incus /incus
 COPY --from=build /out/discord-counter /discord-counter
 ARG TARGETARCH
 RUN /incus/build-image.sh $TARGETARCH /discord-counter /out
 
+# Build one of these targets to get the image files.
 FROM scratch AS incus
-COPY --from=incus-build /out/ /
+COPY --from=lxc-build /out/incus/ /
+
+FROM scratch AS proxmox
+COPY --from=lxc-build /out/proxmox/ /
 
 # The default target is the Docker image.
 #

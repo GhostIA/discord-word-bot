@@ -95,3 +95,9 @@ incus-logs: ## Follow the Incus container's logs
 incus-down: ## Stop and delete the Incus container; keeps the counts
 	incus stop $(INCUS_NAME)
 	incus delete $(INCUS_NAME)
+
+.PHONY: proxmox-build
+proxmox-build: ## Build Proxmox templates for every platform into bin/proxmox
+	docker build --target proxmox --platform $(PLATFORMS) \
+		--output type=local,dest=bin/proxmox,platform-split=false .
+	cp proxmox/up.sh bin/proxmox/

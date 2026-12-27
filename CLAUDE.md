@@ -12,7 +12,8 @@ exactly what is counted; keep it in step with behaviour.
 - `make test-live`: logs in to the real Discord with the token in `.env`. Run it
   only when the user asks.
 - `make fmt`: format the code.
-- `make docker-build` and `make incus-build`: container images. Both need Docker.
+- `make docker-build`, `make incus-build` and `make proxmox-build`: container
+  images. All need Docker.
 
 Run `make check` and `make test` before every commit.
 
@@ -64,9 +65,12 @@ join them.
   their buttons.
 - Do not wrap YAML parse errors: they can quote part of the token.
 - New settings need a key in `internal/config`, a flag in `cmd`, and entries in
-  `config.example.yaml`, `compose.yaml`, `incus/up.sh` and the README.
+  `config.example.yaml`, `compose.yaml`, `incus/up.sh`, `proxmox/up.sh` and the
+  README.
 - The images must keep building for amd64, arm64, ppc64le, riscv64 and loong64.
   Many base images have no loong64 version, and it cannot be emulated in Docker
   Desktop, so the Dockerfile never runs a program built for the target.
-- To update Alpine in the Incus image, replace every line of `incus/alpine.sha256`
+- The Incus and Proxmox images share the files in `incus/rootfs`. Proxmox does not
+  configure the network or anything else inside the container.
+- To update Alpine in both images, replace every line of `incus/alpine.sha256`
   with the new release's checksums. The file also selects the version.
