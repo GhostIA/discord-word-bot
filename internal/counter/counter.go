@@ -2,7 +2,9 @@
 package counter
 
 import (
+	"regexp"
 	"strings"
+	"unicode"
 
 	"github.com/rivo/uniseg"
 	"golang.org/x/text/cases"
@@ -25,7 +27,26 @@ var lookalikes = strings.NewReplacer(
 	"\u200f", "", // Right-to-left mark.
 	"\u2060", "", // Word joiner.
 	"\ufeff", "", // Byte order mark.
+	"\u200b", "", // Zero-width space.
+	"\u2066", "", // Left-to-right isolate.
+	"\u2067", "", // Right-to-left isolate.
+	"\u2068", "", // First strong isolate.
+	"\u2069", "", // Pop directional isolate.
+	`\_`, "_", // Underscore escaped in Discord markdown.
 )
+
+// unspoken matches the parts of a raw Discord message that nobody typed as
+// words: markup tokens and links. A link ends before an unmatched ")", so that
+// only the URL of a masked link like [text](https://example.com) is matched,
+// and before "|" and "`", so that it does not run past a spoiler or code.
+var unspoken = regexp.MustCompile(strings.Join([]string{
+	`<a?:\w+:\d+>`,            // Custom emoji.
+	`</[^<>:]+:\d+>`,          // Slash command mention.
+	`<(?:@[!&]?|#)\d+>`,       // User, role or channel mention.
+	`<t:-?\d+(?::[a-zA-Z])?>`, // Timestamp.
+	`<id:[\w-]+(?::\d+)?>`,    // Server navigation, such as <id:guide>.
+	`(?i:https?)://(?:\([^\s<>()|]*\)|[^\s<>)|\x60])+`, // Link.
+}, "|"))
 
 // Count returns how many times word occurs in text as a whole word,
 // ignoring case.
@@ -34,6 +55,8 @@ var lookalikes = strings.NewReplacer(
 // and "food" do not contain the word "foo". Underscores around a word are
 // treated as Discord markdown rather than as part of the word. Occurrences do
 // not overlap, and a word that is empty or only whitespace is never found.
+// Discord markup tokens, such as custom emoji and mentions, and links are
+// skipped, but the visible text of a masked link is not.
 //
 // Finding words in scripts written without spaces, such as Chinese or Thai,
 // would need a dictionary. In those, word is also found inside longer words.
@@ -44,7 +67,8 @@ func Count(text, word string) int {
 	if word == "" {
 		return 0
 	}
-	text = normalize(text)
+	// A newline keeps the text on either side of a skipped part separate.
+	text = normalize(unspoken.ReplaceAllString(text, "\n"))
 	boundaries := wordBoundaries(text)
 
 	// Searching between boundaries, instead of comparing single segments, also
@@ -70,8 +94,19 @@ func Count(text, word string) int {
 // normalize maps strings that differ only in case, in how accents are composed
 // or in lookalikes to the same string.
 func normalize(s string) string {
-	s = lookalikes.Replace(s)
+	s = strings.Map(upperCherokee, lookalikes.Replace(s))
+	// Folding can undo the normal form, so normalize again afterwards.
 	return norm.NFD.String(fold.String(norm.NFD.String(s)))
+}
+
+// upperCherokee returns the upper case of Cherokee letters and any other rune
+// unchanged. It is needed because cases.Fold swaps the case of Cherokee letters
+// instead of folding them, so they must have the same case beforehand.
+func upperCherokee(r rune) rune {
+	if unicode.Is(unicode.Cherokee, r) {
+		return unicode.ToUpper(r)
+	}
+	return r
 }
 
 // wordBoundaries reports the byte offsets in text at which a word may start or
