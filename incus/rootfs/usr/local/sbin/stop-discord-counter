@@ -1,0 +1,8 @@
+#!/bin/sh
+# Lets the bot disconnect and close its database before init kills everything.
+killall -TERM discord-counter 2>/dev/null
+i=0
+while pidof discord-counter >/dev/null && [ "$i" -lt 10 ]; do
+	sleep 1
+	i=$((i + 1))
+done

@@ -4,6 +4,11 @@ A Discord bot that counts how often each member of a server says a word you
 choose, and ranks them with the `/leaderboard` slash command. The leaderboard
 has a **Refresh** button that updates it with the latest counts.
 
+**Contents:** [Set up the bot in Discord](#set-up-the-bot-in-discord) ·
+Run it [with Go](#run-with-go), [with Docker](#run-with-docker) or
+[with Incus](#run-with-incus) · [Configuration](#configuration) ·
+[What is counted](#what-is-counted) · [Development](#development)
+
 ## Set up the bot in Discord
 
 1. In the [Discord Developer Portal](https://discord.com/developers/applications),
@@ -19,14 +24,17 @@ has a **Refresh** button that updates it with the latest counts.
    **Manage Server** permission there.
 
 The bot counts only in channels it can view, so give it access to any private
-channels you want included.
+channels you want included. When it starts, it replaces any global slash commands
+that the application already has, so do not share an application with another
+bot.
 
 **The token gives full control of the bot. Never commit or share it.** If it
 leaks, reset it in the Developer Portal straight away.
 
-## Build and run
+## Run with Go
 
-You need Go 1.27 or later. Go 1.21 and later can download it automatically when you build.
+You need Make and Go 1.27 or later. Go 1.21 and later can download the right
+version automatically when you build.
 
 ```sh
 git clone https://github.com/GhostIA/discord-word-bot.git
@@ -71,6 +79,8 @@ You can put both variables in a `.env` file instead, which Git and the image
 build ignore. The other settings under [Configuration](#configuration) work the
 same way, except that the database is always `/data/counts.db`.
 
+To update the bot, pull the new code and run `make docker-up` again.
+
 - `make docker-logs` shows the logs.
 - `make docker-down` stops the bot and keeps the counts, which are in the
   `counts` volume. `docker compose down --volumes` deletes them too.
@@ -82,6 +92,38 @@ all of them, which needs Docker's containerd image store. To publish it, run
 
 Anyone who can use Docker on the machine can read the token with
 `docker inspect`.
+
+## Run with Incus
+
+This runs the bot in a small Alpine Linux system container. You need Docker to
+build the image, and the `incus` client connected to your
+[Incus](https://linuxcontainers.org/incus/) server, which can be another
+machine:
+
+```sh
+printf 'Bot token: '; read -rs DISCORD_COUNTER_TOKEN; echo
+export DISCORD_COUNTER_TOKEN
+export DISCORD_COUNTER_WORD=hello
+make incus-build
+make incus-up
+```
+
+`make incus-build` writes one image file per platform to `bin/incus`, for the
+same platforms as Docker. `make incus-up` picks the right one for the server.
+
+- `make incus-logs` shows the logs.
+- `make incus-down` deletes the container and keeps the counts, which are in the
+  `discord-counter-data` storage volume.
+- To change the settings, run `make incus-up` again. It replaces the container
+  and keeps the counts. To update the bot, pull the new code and run
+  `make incus-build` first.
+- To use another container name, add `INCUS_NAME=name` to each command. The
+  container uses your default profile, and the `default` storage pool for the
+  counts unless you set `INCUS_POOL`.
+- Log level and leaderboard size work the same way as in Docker.
+
+Anyone who can manage the container can read the token with
+`incus config show`.
 
 ## Configuration
 
@@ -136,3 +178,15 @@ make test
 make cover
 make fmt
 ```
+
+The tests use a fake Discord, so they need no token.
+
+| Path                    | Contents                                         |
+| ----------------------- | ------------------------------------------------ |
+| `cmd/discord-counter`   | The command: flags, start-up and shutdown        |
+| `internal/config`       | Loads and validates the settings                 |
+| `internal/bot`          | Handles Discord messages, commands and buttons   |
+| `internal/counter`      | Finds the word in a message                      |
+| `internal/store`        | Saves the counts                                 |
+| `internal/leaderboard`  | Ranks users and formats the leaderboard          |
+| `Dockerfile`, `incus`   | The Docker and Incus images                      |

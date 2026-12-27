@@ -1,0 +1,5 @@
+# BusyBox init runs the container's only two services and restarts them.
+::sysinit:/sbin/ip link set lo up
+::respawn:/sbin/udhcpc -f -S -i eth0
+::respawn:/usr/local/sbin/run-discord-counter
+::shutdown:/usr/local/sbin/stop-discord-counter

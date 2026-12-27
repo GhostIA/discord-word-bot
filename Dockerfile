@@ -16,6 +16,19 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
     go build -trimpath -ldflags="-s -w" -o /out/discord-counter ./cmd/discord-counter \
     && mkdir /out/data
 
+# Build this target to get an image file for Incus. It assembles the files
+# without running any of the target's programs, so it needs no emulation.
+FROM --platform=$BUILDPLATFORM alpine:3.23 AS incus-build
+COPY incus /incus
+COPY --from=build /out/discord-counter /discord-counter
+ARG TARGETARCH
+RUN /incus/build-image.sh $TARGETARCH /discord-counter /out
+
+FROM scratch AS incus
+COPY --from=incus-build /out/ /
+
+# The default target is the Docker image.
+#
 # The bot is a static binary, so it needs no base image. This also allows
 # platforms that common minimal images lack, such as loong64.
 FROM scratch
