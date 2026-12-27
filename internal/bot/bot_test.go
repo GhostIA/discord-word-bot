@@ -36,10 +36,12 @@ const (
 type fakeStore struct {
 	mu     sync.Mutex
 	counts map[string]int // Keyed by "guild/word/user".
-	err    error
+	// cursors is keyed by "guild/word/channel".
+	cursors map[string]uint64
+	err     error
 }
 
-func (f *fakeStore) Add(guildID, word, userID string, n int) error {
+func (f *fakeStore) Record(guildID, word, channelID string, cursor uint64, counts map[string]int) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.err != nil {
@@ -48,8 +50,27 @@ func (f *fakeStore) Add(guildID, word, userID string, n int) error {
 	if f.counts == nil {
 		f.counts = map[string]int{}
 	}
-	f.counts[guildID+"/"+word+"/"+userID] += n
+	if f.cursors == nil {
+		f.cursors = map[string]uint64{}
+	}
+	for userID, n := range counts {
+		f.counts[guildID+"/"+word+"/"+userID] += n
+	}
+	key := guildID + "/" + word + "/" + channelID
+	f.cursors[key] = max(f.cursors[key], cursor)
 	return nil
+}
+
+func (f *fakeStore) Cursor(guildID, word, channelID string) (uint64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.cursors[guildID+"/"+word+"/"+channelID], f.err
+}
+
+func (f *fakeStore) setErr(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.err = err
 }
 
 func (f *fakeStore) Counts(guildID, word string) (map[string]int, error) {
@@ -94,6 +115,9 @@ type fakeDiscord struct {
 	beforeReply func()
 	// gateway serves a gateway connection. The connection closes on return.
 	gateway func(conn *websocket.Conn)
+	// history serves message history and archived threads. By default there is
+	// none.
+	history http.HandlerFunc
 }
 
 func newFakeDiscord(t *testing.T) *fakeDiscord {
@@ -118,6 +142,14 @@ func (f *fakeDiscord) serve(w http.ResponseWriter, r *http.Request) {
 	case "/gateway":
 		fmt.Fprintf(w, `{"url":"ws%s/ws"}`, strings.TrimPrefix(f.server.URL, "http"))
 	default:
+		if r.Method == http.MethodGet {
+			if f.history != nil {
+				f.history(w, r)
+			} else {
+				_, _ = w.Write([]byte(`[]`))
+			}
+			return
+		}
 		body, _ := io.ReadAll(r.Body)
 		f.requests <- request{Method: r.Method, Path: path, Body: body}
 		if f.beforeReply != nil {
@@ -256,6 +288,8 @@ func TestOnMessageCreate(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			st := &fakeStore{}
 			b, _, _ := newTestBot(t, st)
+			b.channels["10"] = &channel{guildID: "guild-1", live: true}
+			tt.msg.ID, tt.msg.ChannelID = "1", "10"
 			b.onMessageCreate(b.session, &discordgo.MessageCreate{Message: tt.msg})
 			assert.Equal(t, tt.want, st.snapshot())
 		})
@@ -264,8 +298,9 @@ func TestOnMessageCreate(t *testing.T) {
 
 func TestOnMessageCreateStoreError(t *testing.T) {
 	b, _, logs := newTestBot(t, &fakeStore{err: errors.New("disk full")})
+	b.channels["10"] = &channel{guildID: "guild-1", live: true}
 	b.onMessageCreate(b.session, &discordgo.MessageCreate{Message: &discordgo.Message{
-		GuildID: "guild-1", Author: &discordgo.User{ID: "user-1"}, Content: "secret banana",
+		ID: "1", ChannelID: "10", GuildID: "guild-1", Author: &discordgo.User{ID: "user-1"}, Content: "secret banana",
 	}})
 	assert.Contains(t, logs.String(), "disk full")
 	assert.NotContains(t, logs.String(), "secret")
@@ -274,8 +309,9 @@ func TestOnMessageCreateStoreError(t *testing.T) {
 func TestStopWaitsForCounts(t *testing.T) {
 	st := &fakeStore{}
 	b, _, _ := newTestBot(t, st)
+	b.channels["10"] = &channel{guildID: "guild-1", live: true}
 	msg := &discordgo.MessageCreate{Message: &discordgo.Message{
-		GuildID: "guild-1", Author: &discordgo.User{ID: "user-1"}, Content: "banana",
+		ID: "1", ChannelID: "10", GuildID: "guild-1", Author: &discordgo.User{ID: "user-1"}, Content: "banana",
 	}}
 	started, release := make(chan struct{}), make(chan struct{})
 	b.count = func(string, string) int {
@@ -312,7 +348,7 @@ func TestLeaderboardCommandAndRefresh(t *testing.T) {
 	assert.Equal(t, callbackPath, got.Path)
 	assert.JSONEq(t, leaderboardJSON(4, "[{user-1 2}]"), string(got.Body))
 
-	require.NoError(t, st.Add("guild-1", testWord, "user-1", 3))
+	require.NoError(t, st.Record("guild-1", testWord, "10", 1, map[string]int{"user-1": 3}))
 	b.onInteractionCreate(b.session, click("guild-1", refreshButtonID))
 	got = discord.next(t)
 	assert.Equal(t, callbackPath, got.Path)
@@ -458,8 +494,8 @@ func TestStartHandleEventsStop(t *testing.T) {
 		"description": "Show who says the counted word most often"
 	}]`, string(got.Body))
 
-	events <- `{"op":0,"s":2,"t":"MESSAGE_CREATE","d":{"id":"message-1","guild_id":"guild-1",` +
-		`"channel_id":"channel-1","content":"banana banana","author":{"id":"user-1"}}}`
+	events <- `{"op":0,"s":2,"t":"MESSAGE_CREATE","d":{"id":"1","guild_id":"guild-1",` +
+		`"channel_id":"10","content":"banana banana","author":{"id":"user-1"}}}`
 	require.Eventually(t, func() bool {
 		return st.snapshot()["guild-1/banana/user-1"] == 2
 	}, 5*time.Second, 5*time.Millisecond)

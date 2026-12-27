@@ -27,6 +27,11 @@ func openTemp(t *testing.T) (*Store, string) {
 	return s, path
 }
 
+// add records n for one user without moving a cursor.
+func add(s *Store, guildID, word, userID string, n int) error {
+	return s.Record(guildID, word, "c1", 0, map[string]int{userID: n})
+}
+
 func requireCounts(t *testing.T, s *Store, guildID, word string, want map[string]int) {
 	t.Helper()
 	got, err := s.Counts(guildID, word)
@@ -90,7 +95,7 @@ func TestOpenInvalidFile(t *testing.T) {
 func TestOpenTruncatedFile(t *testing.T) {
 	s, path := openTemp(t)
 	for range 20 {
-		require.NoError(t, s.Add("g1", "word", "u1", 1))
+		require.NoError(t, add(s, "g1", "word", "u1", 1))
 	}
 	require.NoError(t, s.Close())
 	content, err := os.ReadFile(path)
@@ -131,23 +136,23 @@ func TestOpenParentIsFile(t *testing.T) {
 
 func TestPersistence(t *testing.T) {
 	s, path := openTemp(t)
-	require.NoError(t, s.Add("g1", "word", "u1", 2))
+	require.NoError(t, add(s, "g1", "word", "u1", 2))
 	require.NoError(t, s.Close())
 
 	s, err := Open(path)
 	require.NoError(t, err)
 	defer s.Close()
 	requireCounts(t, s, "g1", "word", map[string]int{"u1": 2})
-	require.NoError(t, s.Add("g1", "word", "u1", 3))
+	require.NoError(t, add(s, "g1", "word", "u1", 3))
 	requireCounts(t, s, "g1", "word", map[string]int{"u1": 5})
 }
 
 func TestSeparation(t *testing.T) {
 	s, _ := openTemp(t)
-	require.NoError(t, s.Add("g1", "word", "u1", 1))
-	require.NoError(t, s.Add("g1", "word", "u2", 2))
-	require.NoError(t, s.Add("g1", "other", "u1", 3))
-	require.NoError(t, s.Add("g2", "word", "u1", 4))
+	require.NoError(t, add(s, "g1", "word", "u1", 1))
+	require.NoError(t, add(s, "g1", "word", "u2", 2))
+	require.NoError(t, add(s, "g1", "other", "u1", 3))
+	require.NoError(t, add(s, "g2", "word", "u1", 4))
 
 	requireCounts(t, s, "g1", "word", map[string]int{"u1": 1, "u2": 2})
 	requireCounts(t, s, "g1", "other", map[string]int{"u1": 3})
@@ -156,7 +161,7 @@ func TestSeparation(t *testing.T) {
 
 func TestCountsUnknown(t *testing.T) {
 	s, _ := openTemp(t)
-	require.NoError(t, s.Add("g1", "word", "u1", 1))
+	require.NoError(t, add(s, "g1", "word", "u1", 1))
 
 	// requireCounts distinguishes an empty map from a nil one.
 	requireCounts(t, s, "g2", "word", map[string]int{})
@@ -168,7 +173,7 @@ func TestCountsUnknown(t *testing.T) {
 func TestWordCaseIsIgnored(t *testing.T) {
 	s, _ := openTemp(t)
 	for _, word := range []string{"straße", "STRASSE", "Straße"} {
-		require.NoError(t, s.Add("g1", word, "u1", 1))
+		require.NoError(t, add(s, "g1", word, "u1", 1))
 	}
 	requireCounts(t, s, "g1", "strasse", map[string]int{"u1": 3})
 }
@@ -185,7 +190,7 @@ func TestWordKeyNormalizesAccents(t *testing.T) {
 	assert.Equal(t, wordKey("caf\u00e9"), wordKey("CAFE\u0301"))
 }
 
-func TestAddInvalidArguments(t *testing.T) {
+func TestRecordInvalidArguments(t *testing.T) {
 	tests := map[string]struct {
 		guildID, word, userID string
 		n                     int
@@ -199,20 +204,20 @@ func TestAddInvalidArguments(t *testing.T) {
 	s, _ := openTemp(t)
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
-			require.Error(t, s.Add(tt.guildID, tt.word, tt.userID, tt.n))
+			require.Error(t, add(s, tt.guildID, tt.word, tt.userID, tt.n))
 		})
 	}
 	requireCounts(t, s, "g1", "word", map[string]int{})
 }
 
-func TestAddOverflow(t *testing.T) {
+func TestRecordOverflow(t *testing.T) {
 	s, _ := openTemp(t)
-	require.NoError(t, s.Add("g1", "word", "u1", math.MaxInt))
-	require.ErrorContains(t, s.Add("g1", "word", "u1", 1), "overflow")
+	require.NoError(t, add(s, "g1", "word", "u1", math.MaxInt))
+	require.ErrorContains(t, add(s, "g1", "word", "u1", 1), "overflow")
 	requireCounts(t, s, "g1", "word", map[string]int{"u1": math.MaxInt})
 }
 
-func TestConcurrentAdds(t *testing.T) {
+func TestConcurrentRecords(t *testing.T) {
 	const workers, adds = 8, 10
 	s, _ := openTemp(t)
 
@@ -222,7 +227,7 @@ func TestConcurrentAdds(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for range adds {
-				assert.NoError(t, s.Add("g1", "Word", "u1", 1))
+				assert.NoError(t, add(s, "g1", "Word", "u1", 1))
 				_, err := s.Counts("g1", "word")
 				assert.NoError(t, err)
 			}
@@ -243,14 +248,14 @@ func TestInvalidStoredCount(t *testing.T) {
 	for name, value := range tests {
 		t.Run(name, func(t *testing.T) {
 			s, _ := openTemp(t)
-			require.NoError(t, s.Add("g1", "word", "u1", 1))
+			require.NoError(t, add(s, "g1", "word", "u1", 1))
 			require.NoError(t, s.db.Update(func(tx *bolt.Tx) error {
 				return tx.Bucket([]byte("g1")).Bucket(wordKey("word")).Put([]byte("u1"), value)
 			}))
 
 			_, err := s.Counts("g1", "word")
 			require.ErrorContains(t, err, "invalid stored count")
-			require.ErrorContains(t, s.Add("g1", "word", "u1", 1), "invalid stored count")
+			require.ErrorContains(t, add(s, "g1", "word", "u1", 1), "invalid stored count")
 		})
 	}
 }
@@ -260,7 +265,7 @@ func TestClose(t *testing.T) {
 	require.NoError(t, s.Close())
 	require.NoError(t, s.Close())
 
-	require.ErrorIs(t, s.Add("g1", "word", "u1", 1), bolterrors.ErrDatabaseNotOpen)
+	require.ErrorIs(t, add(s, "g1", "word", "u1", 1), bolterrors.ErrDatabaseNotOpen)
 	_, err := s.Counts("g1", "word")
 	require.ErrorIs(t, err, bolterrors.ErrDatabaseNotOpen)
 
@@ -284,12 +289,68 @@ func TestOpenUnusablePath(t *testing.T) {
 	}
 }
 
-// TestAddFailureKeepsCounts checks that a refused write changes nothing.
-func TestAddFailureKeepsCounts(t *testing.T) {
+// TestRecordFailureKeepsCounts checks that a refused write changes nothing.
+func TestRecordFailureKeepsCounts(t *testing.T) {
 	s, _ := openTemp(t)
-	require.NoError(t, s.Add("g1", "word", "u1", 2))
+	require.NoError(t, add(s, "g1", "word", "u1", 2))
 
 	tooLong := strings.Repeat("u", bolt.MaxKeySize+1)
-	require.ErrorIs(t, s.Add("g1", "word", tooLong, 1), bolterrors.ErrKeyTooLarge)
+	require.ErrorIs(t, add(s, "g1", "word", tooLong, 1), bolterrors.ErrKeyTooLarge)
 	requireCounts(t, s, "g1", "word", map[string]int{"u1": 2})
+}
+
+func requireCursor(t *testing.T, s *Store, guildID, word, channelID string, want uint64) {
+	t.Helper()
+	got, err := s.Cursor(guildID, word, channelID)
+	require.NoError(t, err)
+	require.Equal(t, want, got)
+}
+
+func TestCursor(t *testing.T) {
+	s, path := openTemp(t)
+	requireCursor(t, s, "g1", "word", "c1", 0)
+
+	require.NoError(t, s.Record("g1", "word", "c1", 20, map[string]int{"u1": 1, "u2": 2}))
+	requireCounts(t, s, "g1", "word", map[string]int{"u1": 1, "u2": 2})
+	requireCursor(t, s, "g1", "Word", "c1", 20)
+
+	// Other channels, words and guilds are separate.
+	requireCursor(t, s, "g1", "word", "c2", 0)
+	requireCursor(t, s, "g1", "other", "c1", 0)
+	requireCursor(t, s, "g2", "word", "c1", 0)
+
+	// Counts are optional, and the cursor never goes back.
+	require.NoError(t, s.Record("g1", "word", "c1", 30, nil))
+	require.NoError(t, s.Record("g1", "word", "c1", 25, map[string]int{"u1": 1}))
+	requireCursor(t, s, "g1", "word", "c1", 30)
+	requireCounts(t, s, "g1", "word", map[string]int{"u1": 2, "u2": 2})
+
+	require.NoError(t, s.Close())
+	s, err := Open(path)
+	require.NoError(t, err)
+	defer s.Close()
+	requireCursor(t, s, "g1", "word", "c1", 30)
+}
+
+// TestRecordIsAtomic checks that a failure stores neither counts nor cursor.
+func TestRecordIsAtomic(t *testing.T) {
+	s, _ := openTemp(t)
+	require.NoError(t, add(s, "g1", "word", "u2", math.MaxInt))
+
+	require.ErrorContains(t, s.Record("g1", "word", "c1", 10, map[string]int{"u1": 1, "u2": 1}), "overflow")
+	requireCounts(t, s, "g1", "word", map[string]int{"u2": math.MaxInt})
+	requireCursor(t, s, "g1", "word", "c1", 0)
+
+	require.Error(t, s.Record("g1", "word", "", 10, nil), "empty channel ID")
+}
+
+func TestInvalidStoredCursor(t *testing.T) {
+	s, _ := openTemp(t)
+	require.NoError(t, s.Record("g1", "word", "c1", 1, nil))
+	require.NoError(t, s.db.Update(func(tx *bolt.Tx) error {
+		return tx.Bucket(cursorsKey).Bucket([]byte("g1")).Bucket(wordKey("word")).Put([]byte("c1"), []byte{1})
+	}))
+	_, err := s.Cursor("g1", "word", "c1")
+	require.ErrorContains(t, err, "invalid stored cursor")
+	require.ErrorContains(t, s.Record("g1", "word", "c1", 2, nil), "invalid stored cursor")
 }

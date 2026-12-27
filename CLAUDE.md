@@ -9,6 +9,8 @@ exactly what is counted; keep it in step with behaviour.
 - `make check`: formatting, `go vet` and `go mod tidy -diff`. Changes nothing.
 - `make test`: all tests with the race detector.
 - `go test -race -run TestName ./internal/bot`: one test.
+- `make test-live`: logs in to the real Discord with the token in `.env`. Run it
+  only when the user asks.
 - `make fmt`: format the code.
 - `make docker-build` and `make incus-build`: container images. Both need Docker.
 
@@ -20,6 +22,11 @@ Run `make check` and `make test` before every commit.
 gets SIGINT or SIGTERM. For each message, `internal/bot` calls `counter.Count` and
 adds the result to `internal/store`. For `/leaderboard` and its Refresh button it
 reads the counts and passes them to `leaderboard.Top` and `leaderboard.Embed`.
+
+`internal/bot/history.go` counts the messages sent before the bot started. Each
+channel is scanned from its stored cursor, the ID of the last message counted,
+and then goes live. The store saves counts and cursor in one transaction, which
+is what keeps a message from being counted twice.
 
 The other `internal` packages do not depend on each other; only `bot` and `cmd`
 join them.
@@ -33,8 +40,9 @@ join them.
 - **Do not raise discordgo's log level.** It logs message content as warnings and
   the bot token at debug level.
 - **Do not log message content.**
-- **Tests must never contact Discord.** Use the fakes in `internal/bot/bot_test.go`
-  and `cmd/discord-counter/run_test.go`.
+- **Tests must never contact Discord,** except `TestLive`, which has the `live`
+  build tag. Use the fakes in `internal/bot/bot_test.go` and
+  `cmd/discord-counter/run_test.go`. Never print the contents of `.env`.
 - **Prefer an existing library** to writing your own: cobra for the command line,
   viper for config, hclog for logs, bbolt for storage, uniseg for word boundaries
   and testify for tests.
@@ -47,6 +55,9 @@ join them.
 - `counter` and `store` each normalise case and accents, with a workaround for
   Cherokee letters, which `cases.Fold` gets wrong. If you change one, check the
   other, or matched words may be stored under different keys.
+- Never store a count without its cursor, or move a cursor past a message that was
+  not counted. Events must stay in order, so keep `SyncEvents` on, and never call
+  Discord from an event handler without a goroutine.
 - `config` accepts any word without spaces, and `counter` must be able to match
   every word that `config` accepts.
 - `leaderboard:refresh` is stored in messages already sent. Changing it breaks

@@ -2,9 +2,11 @@
 package bot
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/bwmarrin/discordgo"
 	"github.com/gorilla/websocket"
@@ -25,9 +27,16 @@ const (
 	closeDisallowedIntents = 4014
 )
 
+// errStopped means that Stop was called.
+var errStopped = errors.New("bot is stopped")
+
 // Store records and reports word counts.
 type Store interface {
-	Add(guildID, word, userID string, n int) error
+	// Record adds counts, keyed by user ID, and notes that the channel's
+	// messages up to the one with ID cursor are covered, in one step.
+	Record(guildID, word, channelID string, cursor uint64, counts map[string]int) error
+	// Cursor returns the highest cursor recorded for the channel, or 0.
+	Cursor(guildID, word, channelID string) (uint64, error)
 	Counts(guildID, word string) (map[string]int, error)
 }
 
@@ -38,10 +47,19 @@ type Bot struct {
 	log     hclog.Logger
 	session *discordgo.Session
 
-	// counting is read-locked while a message is being counted, so that Stop
-	// can wait for counts in progress. It guards stopped.
-	counting sync.RWMutex
-	stopped  bool
+	// mu is held while counts are being stored, so that Stop can wait for them.
+	// It guards the fields below.
+	mu      sync.Mutex
+	stopped bool
+	// channels holds the tracked channels and threads by ID, and queue the IDs
+	// of those waiting for a scan.
+	channels map[string]*channel
+	queue    []string
+
+	// wake tells scanHistory that queue has grown.
+	wake       chan struct{}
+	stopScan   context.CancelFunc
+	retryDelay time.Duration
 
 	// These default to the real implementations and are replaced in tests.
 	count func(text, word string) int
@@ -71,13 +89,26 @@ func New(cfg config.Config, st Store, log hclog.Logger) (*Bot, error) {
 		count:   counter.Count,
 		top:     leaderboard.Top,
 		embed:   leaderboard.Embed,
+
+		channels:   make(map[string]*channel),
+		wake:       make(chan struct{}, 1),
+		stopScan:   func() {},
+		retryDelay: defaultRetryDelay,
 	}
+	// Handle events in the order they arrive. Replies wait for Discord, so they
+	// must not hold up the other events.
+	session.SyncEvents = true
+	session.AddHandler(b.onReady)
+	session.AddHandler(b.onGuildCreate)
 	session.AddHandler(b.onMessageCreate)
-	session.AddHandler(b.onInteractionCreate)
+	session.AddHandler(func(s *discordgo.Session, i *discordgo.InteractionCreate) {
+		go b.onInteractionCreate(s, i)
+	})
 	return b, nil
 }
 
-// Start connects to Discord and begins handling events.
+// Start connects to Discord and begins handling events and counting the message
+// history.
 func (b *Bot) Start() error {
 	if err := b.session.Open(); err != nil {
 		var closeErr *websocket.CloseError
@@ -93,6 +124,11 @@ func (b *Bot) Start() error {
 		}
 		return fmt.Errorf("register commands: %w", err)
 	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	b.stopScan = cancel
+	b.log.Info("counting the message history")
+	go b.scanHistory(ctx)
 	return nil
 }
 
@@ -100,11 +136,15 @@ func (b *Bot) Start() error {
 // A stopped Bot cannot be started again. The registered command is kept, so
 // that it does not disappear from servers whenever the bot restarts.
 func (b *Bot) Stop() error {
+	b.stopScan()
 	err := b.session.Close()
 
-	b.counting.Lock()
-	defer b.counting.Unlock()
-	b.stopped = true
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !b.stopped {
+		b.saveProgress()
+		b.stopped = true
+	}
 	return err
 }
 
