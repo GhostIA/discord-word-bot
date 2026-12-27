@@ -542,3 +542,19 @@ func TestRegisterCommandsWithoutApplicationID(t *testing.T) {
 	require.ErrorContains(t, b.registerCommands(), "application ID")
 	assert.Empty(t, discord.requests)
 }
+
+func TestWithoutURL(t *testing.T) {
+	cause := errors.New("connection refused")
+	withURL := &url.Error{Op: "Post", URL: "https://discord.example/" + testInteractionToken, Err: cause}
+
+	tests := map[string]error{
+		"plain error":       cause,
+		"URL error":         withURL,
+		"wrapped URL error": fmt.Errorf("respond: %w", withURL),
+	}
+	for name, err := range tests {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, cause, withoutURL(err))
+		})
+	}
+}

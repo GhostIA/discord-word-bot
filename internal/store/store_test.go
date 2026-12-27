@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"testing"
 	"unicode"
@@ -266,4 +267,29 @@ func TestClose(t *testing.T) {
 	var none *Store
 	require.NoError(t, none.Close())
 	require.NoError(t, new(Store).Close())
+}
+
+func TestOpenUnusablePath(t *testing.T) {
+	dir := t.TempDir()
+	tests := map[string]string{
+		"directory":     dir,
+		"name too long": filepath.Join(dir, strings.Repeat("x", 5000)),
+	}
+	for name, path := range tests {
+		t.Run(name, func(t *testing.T) {
+			s, err := Open(path)
+			require.Error(t, err)
+			require.Nil(t, s)
+		})
+	}
+}
+
+// TestAddFailureKeepsCounts checks that a refused write changes nothing.
+func TestAddFailureKeepsCounts(t *testing.T) {
+	s, _ := openTemp(t)
+	require.NoError(t, s.Add("g1", "word", "u1", 2))
+
+	tooLong := strings.Repeat("u", bolt.MaxKeySize+1)
+	require.ErrorIs(t, s.Add("g1", "word", tooLong, 1), bolterrors.ErrKeyTooLarge)
+	requireCounts(t, s, "g1", "word", map[string]int{"u1": 2})
 }

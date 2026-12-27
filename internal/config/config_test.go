@@ -284,3 +284,14 @@ func TestExampleFile(t *testing.T) {
 		LeaderboardSize: defaultLeaderboardSize,
 	}, got)
 }
+
+// TestLoadMalformedFileWithoutPosition covers parser errors that have no line
+// number, such as those for a file saved in the wrong format.
+func TestLoadMalformedFileWithoutPosition(t *testing.T) {
+	setEnv(t, nil)
+	path := writeFile(t, "token: "+fakeToken+"\x00\nword: hello\n")
+
+	_, err := Load(path, nil)
+	require.ErrorContains(t, err, "is not valid YAML (unknown position)")
+	require.NotContains(t, err.Error(), fakeToken)
+}
