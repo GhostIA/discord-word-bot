@@ -12,7 +12,6 @@ import (
 	"unicode"
 
 	"github.com/hashicorp/go-hclog"
-	"github.com/rivo/uniseg"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 )
@@ -68,8 +67,8 @@ type Config struct {
 // built-in defaults. It recognises the flags word, data-file, log-level and
 // leaderboard-size. The flags argument may be nil.
 //
-// A missing file is not an error, because the environment may supply every
-// setting. All invalid settings are reported together.
+// A missing file is an error only if the config flag was set. Otherwise path is
+// just the default, and the environment may supply every setting. All invalid settings are reported together.
 func Load(path string, flags *pflag.FlagSet) (Config, error) {
 	v := viper.New()
 	v.SetDefault(keyDataFile, defaultDataFile)
@@ -82,7 +81,8 @@ func Load(path string, flags *pflag.FlagSet) (Config, error) {
 	if err := bindFlags(v, flags); err != nil {
 		return Config{}, err
 	}
-	if err := readFile(v, path); err != nil {
+	explicit := flags != nil && flags.Changed("config")
+	if err := readFile(v, path, explicit); err != nil {
 		return Config{}, err
 	}
 	return parse(v)
@@ -108,9 +108,13 @@ func bindFlags(v *viper.Viper, flags *pflag.FlagSet) error {
 // yamlLine finds the position in a YAML parser error.
 var yamlLine = regexp.MustCompile(`line \d+`)
 
-// readFile reads the YAML file at path into v, if the file exists.
-func readFile(v *viper.Viper, path string) error {
+// readFile reads the YAML file at path into v. If the file does not exist, it
+// returns an error if required is true and otherwise does nothing.
+func readFile(v *viper.Viper, path string, required bool) error {
 	if path == "" {
+		if required {
+			return errors.New("--config must not be empty: give the path of a config file, or remove the flag")
+		}
 		return nil
 	}
 	v.SetConfigFile(path)
@@ -118,6 +122,9 @@ func readFile(v *viper.Viper, path string) error {
 
 	err := v.ReadInConfig()
 	if errors.Is(err, fs.ErrNotExist) {
+		if required {
+			return fmt.Errorf("config file %q does not exist: check the --config path, or remove the flag: %w", path, err)
+		}
 		return nil
 	}
 	if err == nil {
@@ -191,15 +198,15 @@ func parse(v *viper.Viper) (Config, error) {
 	return cfg, nil
 }
 
-// validateWord checks that word is exactly one word by the Unicode word
-// boundary rules, which the counter package also uses to split messages.
+// validateWord checks that word, already trimmed, has no whitespace and
+// contains a letter or digit. It may have inner punctuation, as in
+// "well-known", which the counter package also matches.
 func validateWord(word string) error {
 	if word == "" {
 		return errors.New("word is required: set --word, the DISCORD_COUNTER_WORD environment variable, or word in the config file")
 	}
-	_, rest, _ := uniseg.FirstWordInString(word, -1)
-	if rest != "" {
-		return fmt.Errorf("word %q is not a single word: use one word without spaces, hyphens or surrounding punctuation", word)
+	if strings.ContainsFunc(word, unicode.IsSpace) {
+		return fmt.Errorf("word %q is not a single word: remove the spaces", word)
 	}
 	if !strings.ContainsFunc(word, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }) {
 		return fmt.Errorf("word %q must contain a letter or digit", word)

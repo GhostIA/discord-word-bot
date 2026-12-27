@@ -34,6 +34,7 @@ func writeFile(t *testing.T, content string) string {
 func newFlags(t *testing.T, args ...string) *pflag.FlagSet {
 	t.Helper()
 	flags := pflag.NewFlagSet("test", pflag.ContinueOnError)
+	flags.String("config", "config.yaml", "")
 	flags.String("word", "", "")
 	flags.String("data-file", "", "")
 	flags.String("log-level", "", "")
@@ -111,6 +112,34 @@ func TestLoadWithoutFile(t *testing.T) {
 	}
 }
 
+func TestLoadMissingFile(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing.yaml")
+	tests := []struct {
+		name    string
+		path    string
+		flags   *pflag.FlagSet
+		wantErr string
+	}{
+		{name: "nil flags", path: missing},
+		{name: "no config flag", path: missing, flags: pflag.NewFlagSet("test", pflag.ContinueOnError)},
+		{name: "config flag not set", path: missing, flags: newFlags(t)},
+		{name: "config flag set", path: missing, flags: newFlags(t, "--config="+missing), wantErr: "does not exist"},
+		{name: "config flag set to default", path: missing, flags: newFlags(t, "--config=config.yaml"), wantErr: "does not exist"},
+		{name: "config flag set to nothing", path: "", flags: newFlags(t, "--config="), wantErr: "must not be empty"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			setEnv(t, map[string]string{"TOKEN": fakeToken, "WORD": "hello"})
+			_, err := Load(tt.path, tt.flags)
+			if tt.wantErr == "" {
+				require.NoError(t, err)
+				return
+			}
+			assert.ErrorContains(t, err, tt.wantErr)
+		})
+	}
+}
+
 func TestLoadAbsentFlags(t *testing.T) {
 	setEnv(t, map[string]string{"TOKEN": fakeToken})
 	flags := pflag.NewFlagSet("test", pflag.ContinueOnError)
@@ -165,12 +194,15 @@ func TestLoadWord(t *testing.T) {
 		{word: "привет", want: "привет"},
 		{word: "42", want: "42"},
 		{word: "foo_bar", want: "foo_bar"},
+		{word: "well-known", want: "well-known"},
+		{word: "日本", want: "日本"},
+		{word: "c++", want: "c++"},
 		{word: "   ", wantErr: "word is required"},
 		{word: "two words", wantErr: "not a single word"},
-		{word: "well-known", wantErr: "not a single word"},
-		{word: "hello!", wantErr: "not a single word"},
+		{word: "two\nlines", wantErr: "not a single word"},
+		{word: "no\u00a0break", wantErr: "not a single word"},
 		{word: "!", wantErr: "letter or digit"},
-		{word: "_", wantErr: "letter or digit"},
+		{word: "-_-", wantErr: "letter or digit"},
 		{word: "🎉", wantErr: "letter or digit"},
 	}
 	for _, tt := range tests {

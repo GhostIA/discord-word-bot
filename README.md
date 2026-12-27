@@ -1,7 +1,8 @@
 # discord-word-bot
 
 A Discord bot that counts how often each member of a server says a word you
-choose, and ranks them with the `/leaderboard` slash command.
+choose, and ranks them with the `/leaderboard` slash command. The leaderboard
+has a **Refresh** button that updates it with the latest counts.
 
 ## Set up the bot in Discord
 
@@ -65,15 +66,13 @@ Flags override environment variables, which override the file, which overrides
 the defaults. An empty environment variable counts as unset.
 
 - **File:** the bot reads `config.yaml` in the current directory, or the file
-  given with `--config` (`-c`). The file is optional if the environment and
-  flags supply the required settings; a missing file is not reported, so check
-  the path if your settings seem to be ignored.
+  given with `--config` (`-c`). Without that flag the file is optional, as
+  long as the environment and flags supply the required settings.
 - **`token`:** use the environment variable rather than the file. There is no
   flag, because other users of the machine can see command-line arguments.
-- **`word`:** must be a single word, without spaces, hyphens or surrounding
-  punctuation. `don't` is allowed; `well-known` is not. Words are split by the
-  Unicode rules, which treat each Chinese character as its own word, so longer
-  Chinese words are rejected.
+- **`word`:** must not contain spaces, and needs at least one letter or digit.
+  `don't`, `well-known` and `日本` all work. Punctuation is part of the word:
+  `hello!` counts only `hello` followed by an exclamation mark.
 - **`log_level`:** `trace`, `debug`, `info`, `warn`, `error` or `off`.
 - **`leaderboard_size`:** the maximum number of users shown, from 1 to 25.
 
@@ -84,6 +83,9 @@ the repository.
 
 - Only whole words count, ignoring case: `hello` matches `Hello!` but not
   `helloworld`.
+- In scripts written without spaces, such as Chinese or Thai, the word is also
+  found inside longer words.
+- The word is not counted inside links or custom emoji.
 - Every occurrence counts, so `hello hello` adds two.
 - Each server has its own counts and leaderboard.
 - Messages from bots are ignored.
