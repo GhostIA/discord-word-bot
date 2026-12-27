@@ -148,7 +148,9 @@ export DISCORD_COUNTER_WORD=hello
 ```
 
 The container starts with the host. It gets its address by DHCP, so the network
-needs a DHCP server; addresses set in Proxmox have no effect.
+needs a DHCP server; addresses set in Proxmox have no effect. If the Proxmox host
+has a static address, exclude it from the DHCP server's range. The container
+declines an address that is in use, but some servers keep offering the same one.
 
 - `pct exec 120 -- tail -n 50 -F /var/log/discord-counter.log` shows the logs.
 - To change the settings, run `up.sh` again with the same ID and all the
