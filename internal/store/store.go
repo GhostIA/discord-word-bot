@@ -1,7 +1,8 @@
 // Package store persists word counts.
 //
 // Counts live in a bbolt database as nested buckets: guild ID, then case-folded
-// word, then user ID to a big-endian uint64.
+// word, then user ID to a big-endian uint64. The cursors, which say how far each
+// channel has been counted, are nested the same way under their own bucket.
 package store
 
 import (
@@ -32,12 +33,19 @@ const (
 
 	// countSize is the length in bytes of an encoded count.
 	countSize = 8
+
+	// cursorSize is the length in bytes of an encoded cursor.
+	cursorSize = 8
 )
 
 // Store keeps counts per guild, word and user. It is safe for concurrent use.
 type Store struct {
 	db *bolt.DB
 }
+
+// cursorsKey names the top-level bucket with the cursors. The other top-level
+// buckets are named after guild IDs, which are numbers.
+var cursorsKey = []byte("cursors")
 
 // Open opens the database at path, creating it and any missing parent
 // directories if necessary. It fails if another process has the database open
@@ -102,30 +110,49 @@ func checkComplete(path string) error {
 	})
 }
 
-// Add increases the user's count for word in the guild by n, which must be at
-// least 1. The case of word is ignored.
-func (s *Store) Add(guildID, word, userID string, n int) error {
+// Record adds counts, keyed by user ID, to the guild's counts for word. Each
+// must be at least 1. In the same transaction it notes that the channel's
+// messages up to the one with ID cursor are covered; a lower cursor than the
+// recorded one changes nothing. The case of word is ignored.
+func (s *Store) Record(guildID, word, channelID string, cursor uint64, counts map[string]int) error {
 	switch {
 	case guildID == "":
-		return errors.New("add count: empty guild ID")
+		return errors.New("record counts: empty guild ID")
 	case word == "":
-		return errors.New("add count: empty word")
-	case userID == "":
-		return errors.New("add count: empty user ID")
-	case n < 1:
-		return fmt.Errorf("add count: n must be at least 1, got %d", n)
+		return errors.New("record counts: empty word")
+	case channelID == "":
+		return errors.New("record counts: empty channel ID")
+	}
+	for userID, n := range counts {
+		if userID == "" {
+			return errors.New("record counts: empty user ID")
+		}
+		if n < 1 {
+			return fmt.Errorf("record counts: count must be at least 1, got %d", n)
+		}
 	}
 
 	err := s.db.Update(func(tx *bolt.Tx) error {
-		guild, err := tx.CreateBucketIfNotExists([]byte(guildID))
-		if err != nil {
-			return fmt.Errorf("create guild bucket: %w", err)
+		if err := addCounts(tx, guildID, word, counts); err != nil {
+			return err
 		}
-		users, err := guild.CreateBucketIfNotExists(wordKey(word))
-		if err != nil {
-			return fmt.Errorf("create word bucket: %w", err)
-		}
+		return raiseCursor(tx, guildID, word, channelID, cursor)
+	})
+	if err != nil {
+		return fmt.Errorf("record counts: %w", err)
+	}
+	return nil
+}
 
+func addCounts(tx *bolt.Tx, guildID, word string, counts map[string]int) error {
+	if len(counts) == 0 {
+		return nil
+	}
+	users, err := createBuckets(tx, []byte(guildID), wordKey(word))
+	if err != nil {
+		return err
+	}
+	for userID, n := range counts {
 		key := []byte(userID)
 		count := 0
 		if v := users.Get(key); v != nil {
@@ -136,12 +163,78 @@ func (s *Store) Add(guildID, word, userID string, n int) error {
 		if count > math.MaxInt-n {
 			return fmt.Errorf("user %s: count overflow", userID)
 		}
-		return users.Put(key, encodeCount(count+n))
-	})
-	if err != nil {
-		return fmt.Errorf("add count: %w", err)
+		if err := users.Put(key, encodeCount(count+n)); err != nil {
+			return fmt.Errorf("user %s: %w", userID, err)
+		}
 	}
 	return nil
+}
+
+func raiseCursor(tx *bolt.Tx, guildID, word, channelID string, cursor uint64) error {
+	channels, err := createBuckets(tx, cursorsKey, []byte(guildID), wordKey(word))
+	if err != nil {
+		return err
+	}
+	key := []byte(channelID)
+	old, err := decodeCursor(channels.Get(key))
+	if err != nil {
+		return fmt.Errorf("channel %s: %w", channelID, err)
+	}
+	if cursor <= old {
+		return nil
+	}
+	return channels.Put(key, binary.BigEndian.AppendUint64(nil, cursor))
+}
+
+// Cursor returns the highest cursor recorded for the channel and word, or 0 if
+// there is none.
+func (s *Store) Cursor(guildID, word, channelID string) (uint64, error) {
+	var cursor uint64
+	err := s.db.View(func(tx *bolt.Tx) error {
+		b := tx.Bucket(cursorsKey)
+		for _, key := range [][]byte{[]byte(guildID), wordKey(word)} {
+			if b == nil {
+				return nil
+			}
+			b = b.Bucket(key)
+		}
+		if b == nil {
+			return nil
+		}
+		var err error
+		cursor, err = decodeCursor(b.Get([]byte(channelID)))
+		return err
+	})
+	if err != nil {
+		return 0, fmt.Errorf("read cursor of channel %s: %w", channelID, err)
+	}
+	return cursor, nil
+}
+
+// createBuckets returns the nested bucket at path, creating it if necessary.
+func createBuckets(tx *bolt.Tx, path ...[]byte) (*bolt.Bucket, error) {
+	b, err := tx.CreateBucketIfNotExists(path[0])
+	for _, key := range path[1:] {
+		if err != nil {
+			break
+		}
+		b, err = b.CreateBucketIfNotExists(key)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("create bucket: %w", err)
+	}
+	return b, nil
+}
+
+// decodeCursor decodes a stored cursor. A missing one is 0.
+func decodeCursor(v []byte) (uint64, error) {
+	if v == nil {
+		return 0, nil
+	}
+	if len(v) != cursorSize {
+		return 0, fmt.Errorf("invalid stored cursor: got %d bytes, want %d", len(v), cursorSize)
+	}
+	return binary.BigEndian.Uint64(v), nil
 }
 
 // Counts returns the count of each user for word in the guild, keyed by user

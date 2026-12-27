@@ -77,6 +77,10 @@ type fakeDiscord struct {
 	ready chan *websocket.Conn
 	// replies receives the bodies of interaction responses.
 	replies chan []byte
+	// history is the reply to requests for messages after ID 0.
+	history string
+	// lastID is the ID of the last message sent.
+	lastID int
 }
 
 // newFakeDiscord starts a fake Discord and sends all HTTP requests that use the
@@ -119,6 +123,12 @@ func (f *fakeDiscord) serve(w http.ResponseWriter, r *http.Request) {
 	case strings.HasSuffix(r.URL.Path, "/applications/app-1/commands"):
 		w.WriteHeader(f.commandStatus)
 		_, _ = w.Write([]byte(`[]`))
+	case strings.HasSuffix(r.URL.Path, "/messages"):
+		if f.history != "" && r.URL.Query().Get("after") == "0" {
+			_, _ = w.Write([]byte(f.history))
+		} else {
+			_, _ = w.Write([]byte(`[]`))
+		}
 	case strings.HasSuffix(r.URL.Path, "/callback"):
 		body, _ := io.ReadAll(r.Body)
 		f.replies <- body
@@ -209,8 +219,9 @@ func (b *runningBot) send(t *testing.T, event, data string) {
 
 func (b *runningBot) say(t *testing.T, user, text string) {
 	t.Helper()
+	b.discord.lastID++
 	b.send(t, "MESSAGE_CREATE", fmt.Sprintf(
-		`{"id":"message-1","guild_id":"guild-1","channel_id":"channel-1","content":%q,"author":{"id":%q}}`, text, user))
+		`{"id":"%d","guild_id":"guild-1","channel_id":"10","content":%q,"author":{"id":%q}}`, b.discord.lastID, text, user))
 }
 
 // leaderboard uses the slash command and returns the text of the reply.
@@ -274,8 +285,7 @@ func TestLeaderboardSizeFlag(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "counts.db")
 	st, err := store.Open(path)
 	require.NoError(t, err)
-	require.NoError(t, st.Add("guild-1", "foo", "user-1", 5))
-	require.NoError(t, st.Add("guild-1", "foo", "user-2", 9))
+	require.NoError(t, st.Record("guild-1", "foo", "10", 1, map[string]int{"user-1": 5, "user-2": 9}))
 	require.NoError(t, st.Close())
 
 	b := startBot(t, newFakeDiscord(t), "--word", "foo", "--data-file", path, "--leaderboard-size", "1")
@@ -385,4 +395,22 @@ func TestMainExitCode(t *testing.T) {
 			assert.Contains(t, string(out), tt.want)
 		})
 	}
+}
+
+func TestHistoryIsCountedAcrossRestart(t *testing.T) {
+	setEnv(t, testToken)
+	discord := newFakeDiscord(t)
+	discord.history = `[{"id":"1","channel_id":"10","content":"foo foo","author":{"id":"user-1"}}]`
+	discord.lastID = 1
+	args := []string{"--word", "foo", "--data-file", filepath.Join(t.TempDir(), "counts.db")}
+
+	b := startBot(t, discord, args...)
+	b.say(t, "user-1", "foo") // Makes the channel known.
+	b.waitForLeaderboard(t, "🥇 <@user-1>: 3 times")
+	b.stop(t)
+
+	b = startBot(t, discord, args...)
+	b.say(t, "user-1", "foo")
+	b.waitForLeaderboard(t, "🥇 <@user-1>: 4 times")
+	b.stop(t)
 }

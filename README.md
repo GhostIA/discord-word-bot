@@ -18,8 +18,8 @@ Run it [with Go](#run-with-go), [with Docker](#run-with-docker) or
 3. On the same page, under **Privileged Gateway Intents**, enable
    **Message Content Intent**. Without it the bot cannot read messages.
 4. On the **OAuth2** page, use the URL generator to make an invite link with
-   the scopes `bot` and `applications.commands` and the bot permission
-   **View Channels**.
+   the scopes `bot` and `applications.commands` and the bot permissions
+   **View Channels** and **Read Message History**.
 5. Open the link and add the bot to your server. You need the
    **Manage Server** permission there.
 
@@ -162,13 +162,31 @@ the repository.
 - Every occurrence counts, so `hello hello` adds two.
 - Each server has its own counts and leaderboard.
 - Messages from bots are ignored.
-- Only messages sent while the bot is running count. It does not read message
-  history, and later edits or deletions do not change the counts.
-- Each word has its own counts. If you change the word, the leaderboard starts
-  from zero; if you change it back, the earlier counts return.
+- Messages sent before the bot joined, or while it was off, count too. See
+  [Message history](#message-history).
+- Once a message is counted, editing or deleting it does not change the counts.
+- Each word has its own counts. If you change the word, the bot reads the message
+  history again for the new one. If you change it back, the earlier counts
+  return.
 
 The counts are stored in a local [bbolt](https://github.com/etcd-io/bbolt)
 file, at `data_file`. Back up that file to keep them.
+
+### Message history
+
+When the bot starts, it reads the messages it has not counted yet in every
+channel it can view, including active threads, forum posts and public archived
+threads. The first time, that is the whole history. Discord returns 100 messages
+per request and limits how fast the bot may ask, so a large server can take
+hours. Until it is done, the leaderboard says that older messages are still being
+counted. You can stop the bot at any time; it continues where it left off.
+
+- The bot needs the **Read Message History** permission. In channels without it,
+  only new messages count. Grant it before the bot first runs: once new messages
+  have been counted in a channel, older ones there are not added later.
+- Archived private threads are not read.
+- The bot stores only server, channel and user IDs, the word, the counts, and the
+  ID of the last message counted in each channel. It never stores message text.
 
 ## Development
 
@@ -179,7 +197,11 @@ make cover
 make fmt
 ```
 
-The tests use a fake Discord, so they need no token.
+These tests use a fake Discord, so they need no token.
+
+`make test-live` checks that the bot can log in to the real Discord, register
+its command and shut down. It sends no messages. Put the token of a separate test bot in
+`DISCORD_COUNTER_TOKEN` or `.env`, and invite that bot to a server first.
 
 | Path                    | Contents                                         |
 | ----------------------- | ------------------------------------------------ |
