@@ -1,0 +1,5 @@
+56e2810205c17a5dff78cdd7b2c2af4ccdef16f18d765d5bb0f527438b136676  alpine-minirootfs-3.23.8-x86_64.tar.gz
+3f1bd6811370264cc363bb991ff15ac67621b239ea6e25ff2eb22af3d0641473  alpine-minirootfs-3.23.8-aarch64.tar.gz
+273a456c29e65f18a02b29d7e9227e0e31b7034c83b736e7f936c7342b60792f  alpine-minirootfs-3.23.8-ppc64le.tar.gz
+8d811b1aff11a6e40433c219142e06496a4f92dd06d86eefca58f62602ce3f24  alpine-minirootfs-3.23.8-riscv64.tar.gz
+59cd1f7b6c13936586cfba01ceb68f5b5974be112614820cb055e60b0e999055  alpine-minirootfs-3.23.8-loongarch64.tar.gz

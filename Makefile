@@ -3,6 +3,8 @@ PACKAGE := ./cmd/discord-counter
 IMAGE   ?= discord-counter
 # Platforms of the multi-platform image.
 PLATFORMS ?= linux/amd64,linux/arm64,linux/ppc64le,linux/riscv64,linux/loong64
+# Name of the Incus container and image.
+INCUS_NAME ?= discord-counter
 # Extra arguments for the bot, for example: make run ARGS="--word hello"
 ARGS    ?=
 
@@ -69,3 +71,21 @@ docker-logs: ## Follow the container's logs
 .PHONY: docker-down
 docker-down: ## Stop the container; keeps the counts
 	docker compose down
+
+.PHONY: incus-build
+incus-build: ## Build Incus image files for every platform into bin/incus
+	docker build --target incus --platform $(PLATFORMS) \
+		--output type=local,dest=bin/incus,platform-split=false .
+
+.PHONY: incus-up
+incus-up: ## Start the bot in Incus from the files in bin/incus
+	@./incus/up.sh $(INCUS_NAME) bin/incus
+
+.PHONY: incus-logs
+incus-logs: ## Follow the Incus container's logs
+	incus exec $(INCUS_NAME) -- tail -n 50 -F /var/log/discord-counter.log
+
+.PHONY: incus-down
+incus-down: ## Stop and delete the Incus container; keeps the counts
+	incus stop $(INCUS_NAME)
+	incus delete $(INCUS_NAME)
