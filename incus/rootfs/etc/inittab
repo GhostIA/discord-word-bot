@@ -1,5 +1,7 @@
 # BusyBox init runs the container's only two services and restarts them.
 ::sysinit:/sbin/ip link set lo up
+# Incus has already done this, but other LXC hosts, such as Proxmox, have not.
+::sysinit:/sbin/ip link set eth0 up
 ::respawn:/sbin/udhcpc -f -S -i eth0
 ::respawn:/usr/local/sbin/run-discord-counter
 ::shutdown:/usr/local/sbin/stop-discord-counter
