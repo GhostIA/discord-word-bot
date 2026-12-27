@@ -26,7 +26,7 @@ leaks, reset it in the Developer Portal straight away.
 
 ## Build and run
 
-You need Go 1.23.2 or later.
+You need Go 1.27 or later. Go 1.21 and later can download it automatically when you build.
 
 ```sh
 git clone https://github.com/GhostIA/discord-word-bot.git
