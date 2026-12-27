@@ -26,6 +26,11 @@ run: build ## Build and run the bot; pass flags with ARGS="..."
 test: ## Run the tests with the race detector
 	go test -race ./...
 
+.PHONY: test-live
+test-live: ## Test against the real Discord with a test bot's token
+	@set -a; if [ -f .env ]; then . ./.env; fi; set +a; \
+	go test -tags live -race -count=1 -run '^TestLive$$' ./cmd/discord-counter
+
 .PHONY: cover
 cover: ## Run the tests and show the coverage of each function
 	@mkdir -p bin
@@ -41,6 +46,7 @@ check: ## Check formatting, go vet and go.mod without changing anything
 	@files="$$(gofmt -l cmd internal)"; \
 	if [ -n "$$files" ]; then echo "Not formatted, run make fmt:"; echo "$$files"; exit 1; fi
 	go vet ./...
+	go vet -tags live ./...
 	go mod tidy -diff
 
 .PHONY: clean
